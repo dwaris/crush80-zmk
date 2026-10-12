@@ -185,20 +185,24 @@ Number row: `1 2 3` remain as-is, followed by `$ % ^ & * ( )` shifted symbols.
 
 ## Fn Layer (hold Fn)
 
-F-row becomes actual F1-F12. Additional controls:
+F-row becomes actual F1-F12 shortcuts. Additional controls:
 
 | Key | Action |
 |-----|--------|
-| F1-F3 (number row 1-3) | BT Profile 1/2/3 |
-| 4 (number row) | USB output |
-| 5 (number row) | BT/USB toggle |
+| 1-3 (number row) | BT Profile 1/2/3 (switches to BLE mode & connects) |
+| 4 (number row) | BLE output (`OUT_BLE`) |
+| 5 (number row) | USB output (`OUT_USB`) |
+| Tab | Output toggle (`OUT_TOG`) |
 | Backspace | RGB toggle |
-| Ins | BT clear |
+| Ins | BT clear bond |
 | \ | RGB effect cycle |
 | Enter | RGB effect cycle |
 | Up arrow | RGB brightness up |
 | Down arrow | RGB brightness down |
-| M | Toggle Mac mode (Fn+M) |
+
+> [!NOTE]
+> Bluetooth is only enabled when in Bluetooth mode (`OUT_BLE` or BT Profile 1-3).
+> In USB mode (`OUT_USB`), Bluetooth advertising is stopped and active BLE connections are disconnected so the keyboard does not connect to external devices while wired.
 
 ---
 

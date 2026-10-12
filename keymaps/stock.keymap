@@ -61,7 +61,7 @@
 				&kp C_NEXT    &kp C_MUTE    &kp C_VOL_DN  &kp C_VOL_UP  &kp C_MUTE
 				&trans        &trans        &trans
 				/* Row 1: BT/output + RGB_TOG on Bspc + BT_CLR on Ins (17 keys) */
-				&trans        &bt BT_SEL 0  &bt BT_SEL 1  &bt BT_SEL 2  &trans
+				&trans        &bt BT_SEL 0  &bt BT_SEL 1  &bt BT_SEL 2  &out OUT_BLE
 				&out OUT_USB  &trans        &trans        &trans        &trans
 				&trans        &trans        &trans        &rgb RGB_TOG
 				&bt BT_CLR    &trans        &trans
