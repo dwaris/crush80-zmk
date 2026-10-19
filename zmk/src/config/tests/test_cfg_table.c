@@ -231,7 +231,7 @@ static void test_kb(void) {
     CHECK(strcmp(os->names(0), "win") == 0 && strcmp(os->names(1), "mac") == 0);
     CHECK(cfg_u(CFG_KB_OS) == OS_KEY_OS_WIN && cfg_u(CFG_KB_GUI_LOCK) == 0);
     CHECK(keys_def->type == CFG_UINT && keys_def->flags == (CFG_F_RO | CFG_F_PROXY));
-    CHECK(keys_def->min == 0 && keys_def->max == 83);
+    CHECK(keys_def->min == 0 && keys_def->max == OS_KEY_COUNT_MAX);
 #ifdef CONFIG_RAINY75_OS_KEY
     CHECK(cfg_u(CFG_KB_OS_KEYS) == 2);
     bound = 0;

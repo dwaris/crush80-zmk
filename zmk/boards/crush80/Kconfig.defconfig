@@ -25,4 +25,21 @@ config 2ND_LVL_ISR_TBL_OFFSET
 config NUM_IRQS
 	default 76
 
+# ---- Kernel tick rate ----
+# The machine timer (mtime) runs from the 32 kHz RC, so
+# SYS_CLOCK_HW_CYCLES_PER_SEC is 32000 (SoC default). One tick per mtime cycle
+# makes CYC_PER_TICK division exact (instead of 32000 / 10000 = 3 running 6.67%
+# fast) and gives 31.25 us timeout resolution.
+config SYS_CLOCK_TICKS_PER_SEC
+	default 32000
+
+# ---- USB SRAM budget for ZMK Studio over USB ----
+# The B91 has 256 B of USB SRAM for EP1-7. A second CDC ACM port for Studio
+# (conf/studio-usb.overlay) fits only with 32 B bulk endpoints: per port 64 B
+# bulk OUT + 32 B bulk IN + 16 B notify, two ports + 16 B HID = 240 B.
+CRUSH80_DT_CHOSEN_STUDIO_RPC_UART := zmk,studio-rpc-uart
+
+config CDC_ACM_BULK_EP_MPS
+	default 32 if $(dt_chosen_enabled,$(CRUSH80_DT_CHOSEN_STUDIO_RPC_UART))
+
 endif # BOARD_CRUSH80

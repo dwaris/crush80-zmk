@@ -244,6 +244,7 @@
 		compatible = "zmk,kscan-gpio-matrix";
 		diode-direction = "col2row";
 		wakeup-source;
+		debounce-press-ms = <1>;
 
 		col-gpios
 			= <&gpioe 0 GPIO_ACTIVE_LOW>

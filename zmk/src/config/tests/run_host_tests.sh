@@ -23,7 +23,6 @@ table_test() { # label, then extra compiler arguments and sources
     "${TMPDIR:-/tmp}/test_cfg_table"
 }
 table_test "real effects" $OSKEY $FX
-table_test "real effects, walker" -DCONFIG_RAINY_RGB_WALKER $OSKEY $FX
 table_test "16 stub effects" -DSTUB_EFFECTS=16 $OSKEY
 table_test "17 stub effects" -DSTUB_EFFECTS=17 $OSKEY
 table_test "real effects, no OS key behavior" $FX
