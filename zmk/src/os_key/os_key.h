@@ -35,8 +35,16 @@
 #define OS_KEY_LGUI 0x000700E3u
 #define OS_KEY_LALT 0x000700E2u
 
+#if __has_include(<board_profile.h>)
+#include <board_profile.h>
+#elif __has_include("board_profile.h")
+#include "board_profile.h"
+#endif
+
 #define OS_KEY_HELD_MAX 4    /* &os_key keys held at the same time */
-#define OS_KEY_COUNT_MAX 83  /* key positions of the board: the range of kb.os_keys */
+#ifndef OS_KEY_COUNT_MAX
+#define OS_KEY_COUNT_MAX 83  /* default key positions: range of kb.os_keys */
+#endif
 
 /* kb.os, in the order of its names ("win", "mac"). */
 enum os_key_os {

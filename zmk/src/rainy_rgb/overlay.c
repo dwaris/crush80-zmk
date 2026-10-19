@@ -1,50 +1,194 @@
-#include <zephyr/kernel.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include <string.h>
 #include "overlay.h"
 #include "color.h"
 #include "led_map.h"     /* rrgb_led_for_position */
+#include "ble_status.h"
 
-#define BAT_SHOW_FRAMES  150  /* ~3s at 50fps */
-#define BAT_SEG_FIRST    18   /* number row keys 1..0 = positions 18..27 */
+#if __has_include(<board_profile.h>)
+#include <board_profile.h>
+#elif __has_include("board_profile.h")
+#include "board_profile.h"
+#endif
+
+#ifndef CAPS_POS
+#define CAPS_POS         30   /* default keymap position of CapsLock (&kp CAPS) */
+#endif
+#ifndef BAT_LOW_POS
+#define BAT_LOW_POS       0   /* default keymap position of Esc */
+#endif
+#define BAT_SHOW_FRAMES 150   /* 3 s at 50 FPS */
+#ifndef BAT_SEG_FIRST
+#define BAT_SEG_FIRST     1   /* default number row keys 1..0 = positions 1..10 */
+#endif
 #define BAT_SEG_COUNT    10
 
-/* Fn-active keymap positions on Crush 80 */
-static const uint8_t fn_keys[] = {
-    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, /* Esc, F1-F12, F13 (Mute) */
-    18, 19, 20, 22,                                 /* Key 1..3 (BT_SEL 0..2), Key 5 (OUT_USB) */
-    30, 31,                                         /* Backspace (RGB_TOG), Insert (BT_CLR) */
-    34,                                             /* Tab (OUT_TOG) */
-    44, 45, 46, 47,                                 /* P (RGB_LOG), [, ], \ (LOM, LOC, EFF) */
-    61, 62, 63,                                     /* ; (RGB_SIM), ' (RGB_SIC), Enter (HUI) */
-    74,                                             /* /? (RGB_SID) */
-    76,                                             /* Up (RGB_BRI) */
-    80,                                             /* Space (RGB_BAT) */
-    82,                                             /* Fn key itself */
-    85, 86, 87,                                     /* Left (RGB_SPD), Down (RGB_BRD), Right (RGB_SPI) */
-};
-#define FN_KEYS_COUNT (sizeof(fn_keys) / sizeof(fn_keys[0]))
+/* BLE status keys (ble_status.h): */
+#ifndef BLE_POS_SLOT0
+#define BLE_POS_SLOT0     1   /* 1..3 */
+#endif
+#ifndef BLE_POS_OUTPUT
+#define BLE_POS_OUTPUT   16   /* Tab on default */
+#endif
+#ifndef BLE_POS_NUMROW
+#define BLE_POS_NUMROW    1   /* 1..0 */
+#endif
+#ifndef BLE_POS_ENTER
+#ifdef CONFIG_RAINY_RGB_ANSI_LEDMAP
+#define BLE_POS_ENTER    42
+#else
+#define BLE_POS_ENTER    43
+#endif
+#endif
 
 static volatile bool     s_caps;
 static volatile bool     s_fn;
-static volatile bool     s_fn_is_usb = true;
-static volatile uint8_t  s_fn_bt_prof;
-static volatile bool     s_fn_bt_connected;
 static volatile uint8_t  s_battery;
 static volatile uint32_t s_bat_until;
+static bool              s_ble;   /* ble_status owns its keys (BLE build) */
+
+/* Indicator settings (rrgb_overlay_set_*): written by the settings path
+ * (mcumgr work queue, ZMK main thread at boot), read by the render thread;
+ * single bytes and words, a pair set together can be torn for one frame.
+ * The initial values are the defaults. */
+static volatile uint8_t  s_caps_style = RRGB_CAPS_KEY;
+static volatile uint32_t s_caps_rgb = 0xFFFFFF;
+static volatile bool     s_fn_highlight = true;
+static volatile uint8_t  s_bat_low;   /* percent, 0 = off */
+
+/* Fn-highlight keys, bit p = keymap position p. Written by the layer
+ * listener (system workqueue) when layer 1 becomes active, read by the
+ * render thread: a torn read mixes the old and the new set for one frame. */
+static uint32_t s_fn_mask[RRGB_FN_MASK_WORDS];
+
+static uint8_t ble_led(uint8_t pos) {
+    int led = rrgb_led_for_position(pos);
+    return (led < 0) ? RRGB_BLE_NONE : (uint8_t)led;
+}
+
+void rrgb_overlay_init(bool ble) {
+    struct rrgb_ble_keys k;
+    for (uint8_t s = 0; s < RRGB_BLE_SLOTS; s++) {
+        k.slot[s] = ble ? ble_led((uint8_t)(BLE_POS_SLOT0 + s)) : RRGB_BLE_NONE;
+    }
+    k.output = ble ? ble_led(BLE_POS_OUTPUT) : RRGB_BLE_NONE;
+    for (uint8_t d = 0; d < 10; d++) {
+        k.numrow[d] = ble ? ble_led((uint8_t)(BLE_POS_NUMROW + d)) : RRGB_BLE_NONE;
+    }
+    k.enter = ble ? ble_led(BLE_POS_ENTER) : RRGB_BLE_NONE;
+    rrgb_ble_init(&k);
+    rrgb_ble_set_fn(s_fn);
+    s_ble = ble;
+}
 
 void rrgb_overlay_set_caps(bool on)        { s_caps = on; }
-void rrgb_overlay_set_fn(bool active, bool is_usb, uint8_t bt_prof, bool bt_connected) {
-    s_fn = active;
-    s_fn_is_usb = is_usb;
-    s_fn_bt_prof = bt_prof;
-    s_fn_bt_connected = bt_connected;
-}
+void rrgb_overlay_set_fn(bool active)      { s_fn = active; rrgb_ble_set_fn(active); }
 void rrgb_overlay_set_battery(uint8_t pct) { s_battery = pct; }
 void rrgb_overlay_battery_show(uint32_t tick) { s_bat_until = tick + BAT_SHOW_FRAMES; }
 
+void rrgb_overlay_set_caps_style(uint8_t style, uint32_t rgb) {
+    s_caps_rgb = rgb & 0xFFFFFFu;
+    s_caps_style = style;
+}
+void rrgb_overlay_set_fn_highlight(bool on) { s_fn_highlight = on; }
+void rrgb_overlay_set_bat_low(uint8_t pct)  { s_bat_low = pct; }
+
+void rrgb_overlay_set_fn_keys(const uint32_t mask[RRGB_FN_MASK_WORDS]) {
+    for (uint8_t w = 0; w < RRGB_FN_MASK_WORDS; w++) { s_fn_mask[w] = mask[w]; }
+}
+
+void rrgb_fn_mask_build(rrgb_dev_at_fn dev_at, void *ctx, uint16_t n, const char *trans_name,
+                        uint32_t mask[RRGB_FN_MASK_WORDS]) {
+    memset(mask, 0, RRGB_FN_MASK_WORDS * sizeof(mask[0]));
+    for (uint16_t p = 0; p < n && p < RRGB_FN_MASK_WORDS * 32; p++) {
+        const char *dev = dev_at(p, ctx);
+        if (dev != NULL && (trans_name == NULL || strcmp(dev, trans_name) != 0)) {
+            mask[p / 32] |= 1u << (p % 32);
+        }
+    }
+}
+
+static bool fn_key(uint16_t pos) { return ((s_fn_mask[pos / 32] >> (pos % 32)) & 1u) != 0; }
+
+/* CapsLock needs a frame of its own: on with the key style. The tint shows
+ * only on top of a drawn effect (tint_v), so it never keeps the frame loop
+ * or the LED rail on by itself. */
+static bool caps_key_shown(void) {
+    return s_caps && s_caps_style == RRGB_CAPS_KEY;
+}
+
+/* The Fn overview (ind.fn_highlight) highlights bound keys this frame. */
+static bool fn_overview(void) {
+    return s_fn && s_fn_highlight;
+}
+
+static struct rrgb rgb_of(uint32_t c) {
+    return (struct rrgb){(uint8_t)(c >> 16), (uint8_t)(c >> 8), (uint8_t)c};
+}
+
+/* 50/50 mix of a pixel with c (the CapsLock tint). */
+static struct rrgb mix50(struct rrgb a, struct rrgb c) {
+    return (struct rrgb){(uint8_t)((a.r + c.r) / 2), (uint8_t)((a.g + c.g) / 2),
+                         (uint8_t)((a.b + c.b) / 2)};
+}
+
+/* a toward b by t/255. */
+static uint8_t lerp8(uint8_t a, uint8_t b, uint8_t t) {
+    return (uint8_t)(a + ((int)b - (int)a) * t / 255);
+}
+
+uint8_t rrgb_bat_low_alpha(uint8_t level, uint8_t threshold, bool usb_host, uint32_t tick) {
+    uint32_t h = RRGB_BAT_LOW_PERIOD / 2, p;
+
+    if (threshold == 0 || usb_host || level == 0 || level >= threshold) {
+        return 0;
+    }
+    p = tick % RRGB_BAT_LOW_PERIOD;
+    return (uint8_t)(255u * (p < h ? h - p : p - h) / h);
+}
+
+void rrgb_overlay_bat_low_render(struct rrgb *px, uint16_t n, uint32_t tick, bool usb_host) {
+    uint8_t a = rrgb_bat_low_alpha(s_battery, s_bat_low, usb_host, tick);
+    int led = rrgb_led_for_position(BAT_LOW_POS);
+
+    if (a == 0 || led < 0 || led >= (int)n) { return; }
+    px[led] = (struct rrgb){lerp8(px[led].r, 255, a), lerp8(px[led].g, 0, a),
+                            lerp8(px[led].b, 0, a)};
+}
+
+bool rrgb_overlay_suppress_effect(uint32_t tick) {
+    return s_ble && rrgb_ble_suppress_effect(tick);
+}
+
+#define GAIN_OUT_STEP ((255 + RRGB_EFFECT_FADE_OUT_FRAMES - 1) / RRGB_EFFECT_FADE_OUT_FRAMES)
+#define GAIN_IN_STEP  ((255 + RRGB_EFFECT_FADE_IN_FRAMES - 1) / RRGB_EFFECT_FADE_IN_FRAMES)
+
+uint8_t rrgb_effect_gain_next(uint8_t gain, bool suppress) {
+    if (suppress) {
+        return gain > GAIN_OUT_STEP ? (uint8_t)(gain - GAIN_OUT_STEP) : 0;
+    }
+    return gain < 255 - GAIN_IN_STEP ? (uint8_t)(gain + GAIN_IN_STEP) : 255;
+}
+
+uint8_t rrgb_effect_gain_frame(uint8_t gain, bool suppress, bool drawn) {
+    if (!drawn) {
+        return suppress ? 0 : 255;
+    }
+    return rrgb_effect_gain_next(gain, suppress);
+}
+
+/* Called from the key event thread with the render thread's tick: a
+ * deliberately unlocked cross-thread read (a 32-bit load, at worst one frame
+ * stale, which moves the suppression edge by one frame). */
+bool rrgb_overlay_key_reactive(uint32_t position, uint32_t tick) {
+    (void)position;   /* every Fn-layer press is a command, not only BT slots */
+    return !s_fn && !rrgb_overlay_suppress_effect(tick);
+}
+
 bool rrgb_overlay_active(uint32_t tick) {
-    return s_caps || s_fn || (tick < s_bat_until);
+    return caps_key_shown() || fn_overview() || (tick < s_bat_until) ||
+           (s_ble && rrgb_ble_active(tick));
 }
 
 static inline void set_pos(struct rrgb *px, uint16_t n, uint8_t pos, struct rrgb c) {
@@ -52,71 +196,77 @@ static inline void set_pos(struct rrgb *px, uint16_t n, uint8_t pos, struct rrgb
     if (led >= 0 && led < (int)n) { px[led] = c; }
 }
 
-void rrgb_overlay_render(struct rrgb *px, uint16_t n, uint32_t tick) {
-    /* 1. Fn overlay: highlight bound keys with color-coded functional groups.
-     *    Non-bound keys remain untouched so background RGB animations keep playing. */
-    if (s_fn) {
-        /* Default bound keys: White (F-row media/function shortcuts, arrows) */
-        for (unsigned k = 0; k < FN_KEYS_COUNT; k++) {
-            set_pos(px, n, fn_keys[k], (struct rrgb){255, 255, 255});
+static inline void set_fn_pos(struct rrgb *px, uint16_t n, uint8_t pos, struct rrgb c) {
+    if (fn_key(pos)) { set_pos(px, n, pos, c); }
+}
+
+void rrgb_overlay_render(struct rrgb *px, uint16_t n, uint32_t tick, uint8_t tint_v) {
+    bool overview = fn_overview();
+    uint8_t style = s_caps_style;
+
+    /* 1. Fn-highlight (ind.fn_highlight): highlight bound keys on layer 1 with
+     *    color-coded functional groups while leaving non-bound keys untouched
+     *    so background RGB animations continue playing. */
+    if (overview) {
+        /* Default bound keys: White (F-row media/function shortcuts, arrows, Studio bindings) */
+        for (uint16_t p = 0; p < RRGB_FN_MASK_WORDS * 32; p++) {
+            if (fn_key(p)) { set_pos(px, n, (uint8_t)p, (struct rrgb){255, 255, 255}); }
         }
 
         /* Bootloader: Red (Esc pos 0) */
-        set_pos(px, n, 0, (struct rrgb){255, 30, 30});
+        set_fn_pos(px, n, 0, (struct rrgb){255, 30, 30});
 
-        /* Connectivity shortcuts:
-         * - BT Profiles 1..3: Blue (Keys 1..3, pos 18..20)
+        /* Connectivity shortcuts (BT 1..3 on 18..20 and Tab 34 are painted by ble_status in step 4):
+         * - BLE Output: Blue (Key 4, pos 21)
          * - USB Output: Cyan (Key 5, pos 22)
-         * - Output Toggle: Purple (Tab pos 34)
+         * - Output Toggle: Purple (Tab pos 34, fallback when BLE disabled)
          * - BT Clear: Amber/Red (Insert pos 31) */
-        set_pos(px, n, 18, (struct rrgb){0, 100, 255});
-        set_pos(px, n, 19, (struct rrgb){0, 100, 255});
-        set_pos(px, n, 20, (struct rrgb){0, 100, 255});
-        set_pos(px, n, 22, (struct rrgb){0, 220, 255});
-        set_pos(px, n, 34, (struct rrgb){180, 0, 255});
-        set_pos(px, n, 31, (struct rrgb){255, 60, 0});
-
-        /* Highlight active connection mode: USB (Key 5) or active BT profile (Key 1..3) */
-        if (s_fn_is_usb) {
-            set_pos(px, n, 22, (struct rrgb){0, 255, 60}); /* Key '5' (USB): Green */
-        } else if (s_fn_bt_prof < 3) {
-            struct rrgb bt_col = s_fn_bt_connected
-                ? (struct rrgb){0, 255, 60}    /* Green: Connected */
-                : (struct rrgb){0, 200, 255}; /* Cyan: Searching / Pairing */
-            set_pos(px, n, (uint8_t)(18 + s_fn_bt_prof), bt_col); /* Key '1', '2', or '3' */
-        }
+        set_fn_pos(px, n, 21, (struct rrgb){0, 100, 255});
+        set_fn_pos(px, n, 22, (struct rrgb){0, 220, 255});
+        set_fn_pos(px, n, 34, (struct rrgb){180, 0, 255});
+        set_fn_pos(px, n, 31, (struct rrgb){255, 60, 0});
 
         /* Main RGB controls:
          * - Toggle: Amber (Backspace pos 30)
          * - Effect: Magenta (Backslash pos 47)
          * - Hue: Yellow (Enter pos 63) */
-        set_pos(px, n, 30, (struct rrgb){255, 150, 0});
-        set_pos(px, n, 47, (struct rrgb){255, 0, 200});
-        set_pos(px, n, 63, (struct rrgb){255, 220, 0});
+        set_fn_pos(px, n, 30, (struct rrgb){255, 150, 0});
+        set_fn_pos(px, n, 47, (struct rrgb){255, 0, 200});
+        set_fn_pos(px, n, 63, (struct rrgb){255, 220, 0});
 
         /* Side lightbar controls: Cyan / Aqua (Key '/?' pos 74, Key ';' pos 61, Key ''' pos 62) */
-        set_pos(px, n, 74, (struct rrgb){0, 220, 255});
-        set_pos(px, n, 61, (struct rrgb){0, 220, 255});
-        set_pos(px, n, 62, (struct rrgb){0, 220, 255});
+        set_fn_pos(px, n, 74, (struct rrgb){0, 220, 255});
+        set_fn_pos(px, n, 61, (struct rrgb){0, 220, 255});
+        set_fn_pos(px, n, 62, (struct rrgb){0, 220, 255});
 
         /* Logo badge controls: Amber / Orange (Key 'P' pos 44, Key '[' pos 45, Key ']' pos 46) */
-        set_pos(px, n, 44, (struct rrgb){255, 120, 0});
-        set_pos(px, n, 45, (struct rrgb){255, 120, 0});
-        set_pos(px, n, 46, (struct rrgb){255, 120, 0});
+        set_fn_pos(px, n, 44, (struct rrgb){255, 120, 0});
+        set_fn_pos(px, n, 45, (struct rrgb){255, 120, 0});
+        set_fn_pos(px, n, 46, (struct rrgb){255, 120, 0});
 
         /* Battery check: Green (Space pos 80) */
-        set_pos(px, n, 80, (struct rrgb){0, 255, 60});
+        set_fn_pos(px, n, 80, (struct rrgb){0, 255, 60});
 
         /* Fn key itself: Soft Ice Blue (pos 82) */
-        set_pos(px, n, 82, (struct rrgb){160, 200, 255});
+        set_fn_pos(px, n, 82, (struct rrgb){160, 200, 255});
     }
-    /* 2. CapsLock: white on the logo LED(s). */
-    if (s_caps) {
+    /* 2. CapsLock (ind.caps_style, ind.caps_color): the CapsLock key + logo badge
+     *    LEDs in the colour, or every LED mixed 50/50 with the colour scaled by
+     *    tint_v (the effect's brightness); no tint over the Fn overview or without
+     *    the effect (tint_v 0). */
+    if (s_caps && style == RRGB_CAPS_KEY) {
+        struct rrgb c = rgb_of(s_caps_rgb);
+        set_pos(px, n, CAPS_POS, c);
         for (uint16_t i = LOGO_LED_FIRST; i <= LOGO_LED_LAST && i < n; i++) {
-            px[i] = (struct rrgb){255, 255, 255};
+            px[i] = c;
         }
+    } else if (s_caps && style == RRGB_CAPS_TINT && tint_v > 0 && !overview) {
+        struct rrgb c = rgb_of(s_caps_rgb);
+
+        c = (struct rrgb){scale8(c.r, tint_v), scale8(c.g, tint_v), scale8(c.b, tint_v)};
+        for (uint16_t i = 0; i < n; i++) { px[i] = mix50(px[i], c); }
     }
-    /* 3. Battery gauge: 10-segment bar on the number row, ~3s window. */
+    /* 3. Battery gauge: 10-segment bar on the number row, 3 s window. */
     if (tick < s_bat_until) {
         uint8_t lit = (uint8_t)((s_battery * BAT_SEG_COUNT + 50) / 100);  /* 0..10 */
         uint8_t hue = (uint8_t)(85 * (uint16_t)s_battery / 100);          /* 0%=red,100%=green */
@@ -125,5 +275,11 @@ void rrgb_overlay_render(struct rrgb *px, uint16_t n, uint32_t tick) {
                                       : (struct rrgb){8, 8, 8};
             set_pos(px, n, (uint8_t)(BAT_SEG_FIRST + s), c);
         }
+    }
+    /* 4. BLE status, LAST: 1..3 and Tab replace the Fn colour with the slot/output
+     *    colours, and the passkey guidance wins over the battery gauge on the
+     *    number row. It paints only the keys it owns. */
+    if (s_ble) {
+        (void)rrgb_ble_render(px, n, tick);
     }
 }
