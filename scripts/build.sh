@@ -18,12 +18,19 @@ REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SKIP_BRIDGE=false
 SKIP_MCUBOOT=true   # MCUboot: built separately or use pre-built copy
                     # Build explicitly with: bash build.sh --build-mcuboot
+USE_BLOB=false
+USE_PRIVACY=false
+USE_TEST_IMAGE=false
 
 for arg in "$@"; do
     case $arg in
         --skip-bridge)    SKIP_BRIDGE=true ;;
         --skip-mcuboot)   SKIP_MCUBOOT=true ;;
         --build-mcuboot)  SKIP_MCUBOOT=false ;;
+        --openll)         echo "Note: --openll is a no-op, the open controller is the default." >&2 ;;
+        --blob)           USE_BLOB=true ;;
+        --privacy)        USE_PRIVACY=true ;;
+        --test-image)     USE_TEST_IMAGE=true ;;
     esac
 done
 
@@ -98,15 +105,18 @@ rm -rf "$WORKSPACE_DIR/zmk/drivers/led" "$WORKSPACE_DIR/zmk/dts/bindings/led" 2>
 
 # Sync platform drivers (usb, bluetooth, sensor, watchdog)
 for d in usb bluetooth sensor watchdog; do
+    rm -rf "$WORKSPACE_DIR/zmk/drivers/$d"
     mkdir -p "$WORKSPACE_DIR/zmk/drivers/$d"
     cp -r "$REPO_DIR/zmk/drivers/$d/"* "$WORKSPACE_DIR/zmk/drivers/$d/"
 done
 
 # Sync DTS bindings for platform drivers
 for d in usb bluetooth sensor watchdog; do
+    rm -rf "$WORKSPACE_DIR/zmk/dts/bindings/$d"
     mkdir -p "$WORKSPACE_DIR/zmk/dts/bindings/$d"
     cp -r "$REPO_DIR/zmk/dts/bindings/$d/"* "$WORKSPACE_DIR/zmk/dts/bindings/$d/"
 done
+rm -rf "$WORKSPACE_DIR/zmk/dts/bindings/behaviors"
 mkdir -p "$WORKSPACE_DIR/zmk/dts/bindings/behaviors"
 cp -r "$REPO_DIR/zmk/dts/bindings/behaviors/"* "$WORKSPACE_DIR/zmk/dts/bindings/behaviors/" 2>/dev/null || true
 mkdir -p "$WORKSPACE_DIR/zmk/dts"
@@ -117,11 +127,13 @@ cp "$REPO_DIR/zmk/CMakeLists.txt" "$WORKSPACE_DIR/zmk/"
 cp "$REPO_DIR/zmk/Kconfig" "$WORKSPACE_DIR/zmk/"
 mkdir -p "$WORKSPACE_DIR/zmk/zephyr"
 cp "$REPO_DIR/zmk/zephyr/module.yml" "$WORKSPACE_DIR/zmk/zephyr/"
+rm -rf "$WORKSPACE_DIR/zmk/src" "$WORKSPACE_DIR/zmk/include"
 mkdir -p "$WORKSPACE_DIR/zmk/src" "$WORKSPACE_DIR/zmk/include"
 cp -r "$REPO_DIR/zmk/src/"* "$WORKSPACE_DIR/zmk/src/" 2>/dev/null || true
 cp -r "$REPO_DIR/zmk/include/"* "$WORKSPACE_DIR/zmk/include/" 2>/dev/null || true
 
 # Sync conf files
+mkdir -p "$WORKSPACE_DIR/conf"
 cp "$REPO_DIR/conf/"* "$WORKSPACE_DIR/conf/"
 
 echo "  Done."
@@ -129,7 +141,25 @@ echo "  Done."
 cd "$WORKSPACE_DIR"
 
 CONF="$REPO_DIR/conf/app.conf"
+if [ "$USE_BLOB" = true ]; then
+    if [ "$USE_PRIVACY" = true ]; then
+        echo "Error: --privacy cannot be combined with --blob (privacy is only tested with the open controller)." >&2
+        exit 1
+    fi
+    CONF="$CONF;$WORKSPACE_DIR/conf/blob.conf"
+else
+    CONF="$CONF;$WORKSPACE_DIR/conf/openll.conf"
+    if [ "$USE_PRIVACY" = true ]; then
+        CONF="$CONF;$WORKSPACE_DIR/conf/privacy.conf"
+    fi
+fi
+if [ "$USE_TEST_IMAGE" = true ]; then
+    CONF="$CONF;$WORKSPACE_DIR/conf/test-image.conf"
+    echo "Note: --test-image: the image will NOT confirm itself (mcumgr image confirm <hash>)." >&2
+fi
+
 OVERLAY="$WORKSPACE_DIR/conf/mcumgr.overlay"
+APP_OVERLAY="$WORKSPACE_DIR/conf/mcumgr.overlay;$WORKSPACE_DIR/conf/studio-usb.overlay"
 
 # Crush 80 specific overrides:
 #   app.conf already sets CONFIG_ZMK_KEYBOARD_NAME but this override
@@ -187,7 +217,7 @@ west build \
     --pristine \
     -- \
     -DEXTRA_CONF_FILE="$CONF;$OVERRIDE_CONF" \
-    -DDTC_OVERLAY_FILE="$OVERLAY" \
+    -DDTC_OVERLAY_FILE="$APP_OVERLAY" \
     -DBOARD_ROOT="$WORKSPACE_DIR/zmk" \
     -DDTS_ROOT="$WORKSPACE_DIR/zmk"
 echo "  ZMK app: OK"
