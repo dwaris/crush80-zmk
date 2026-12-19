@@ -86,5 +86,14 @@
 				&rgb RGB_SPD  &rgb RGB_BRD  &rgb RGB_SPI
 			>;
 		};
+
+		/* Two reserved extra layers for ZMK Studio (4 layers total) */
+		extra1 {
+			status = "reserved";
+		};
+
+		extra2 {
+			status = "reserved";
+		};
 	};
 };
