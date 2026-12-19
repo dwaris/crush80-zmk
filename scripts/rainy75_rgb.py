@@ -231,7 +231,7 @@ PORT_GLOBS = ("/dev/cu.usbmodem*", "/dev/ttyACM*")
 
 
 def is_rainy(product):
-    return bool(re.search(r"rainy ?75", product, re.IGNORECASE))
+    return bool(re.search(r"crush ?80|rainy ?75", product, re.IGNORECASE))
 
 
 def sysfs_product(dev):
@@ -301,7 +301,7 @@ def ioreg_rainy_ports():
 
 def find_port():
     """The Rainy 75's serial device, or None. RAINY75_PORT, when set, wins."""
-    env = os.environ.get("RAINY75_PORT")
+    env = os.environ.get("CRUSH80_PORT") or os.environ.get("RAINY75_PORT")
     if env:
         return env if os.path.exists(env) else None
     nodes = sorted(n for pat in PORT_GLOBS for n in glob.glob(pat))
